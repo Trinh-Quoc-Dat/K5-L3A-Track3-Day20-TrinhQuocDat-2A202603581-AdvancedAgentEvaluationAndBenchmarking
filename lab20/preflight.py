@@ -169,7 +169,28 @@ def verify_pilot(out_dir: str | Path, expected_tasks: int = 3) -> list[str]:
       * no record ended with an environment problem: status 'error' or termination_reason 'infra_error'.
     """
     # TODO(Pre-flight 3 – pilot check): implement the pilot checks listed in the docstring
-    raise NotImplementedError("TODO(Pre-flight 3 – pilot check)")
+    path = Path(out_dir) / "results.jsonl"
+    if not path.is_file():
+        return [f"missing {path}"]
+    records = read_jsonl(path)
+    problems = []
+    if len({r.get("task_id") for r in records}) != expected_tasks:
+        problems.append(f"expected {expected_tasks} distinct tasks")
+    for i, r in enumerate(records):
+        tag = f"{r.get('task_id', '?')}/{r.get('trial', '?')}/{r.get('attempt', '?')}"
+        for field, typ in PILOT_REQUIRED.items():
+            if field not in r or not isinstance(r[field], typ) or (typ is int and isinstance(r[field], bool)):
+                problems.append(f"{tag}: invalid {field}")
+        if r.get("status") not in {"pass", "fail", "error"}:
+            problems.append(f"{tag}: invalid status")
+        for section, fields in (("agent_tokens", ("input", "cached_input", "output")), ("sim_tokens", ("input", "output"))):
+            if not isinstance(r.get(section), dict) or any(type(r[section].get(k)) is not int for k in fields):
+                problems.append(f"{tag}: invalid {section}")
+        if r.get("initial_db_hash") != fresh_db_hash():
+            problems.append(f"{tag}: dirty initial database")
+        if r.get("status") == "error" or r.get("termination_reason") == "infra_error":
+            problems.append(f"{tag}: environment error")
+    return problems
 
 
 def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: float,
@@ -185,4 +206,17 @@ def should_fallback(health_events: list[dict], spent_usd: float, budget_usd: flo
     minutes (1 decimal) or the budget figures.
     """
     # TODO(Pre-flight 4 – fallback rule): decide whether to switch to BFCL multi-turn
-    raise NotImplementedError("TODO(Pre-flight 4 – fallback rule)")
+    events = sorted(health_events, key=lambda e: datetime.fromisoformat(e["ts"]))
+    first = last = None
+    longest = 0.0
+    for e in events + [{"ok": True}]:
+        if not e["ok"]:
+            stamp = datetime.fromisoformat(e["ts"])
+            first = stamp if first is None else first
+            last = stamp
+        elif first is not None:
+            longest = max(longest, (last - first).total_seconds() / 60)
+            first = last = None
+    if spent_usd > budget_usd:
+        return True, f"Vượt giới hạn chi phí: đã dùng ${spent_usd:.4f} > ${budget_usd:.4f}; chuỗi lỗi dài nhất {longest:.1f} phút (min)."
+    return longest > window_min, f"Chuỗi lỗi simulator liên tục dài nhất: {longest:.1f} phút (min), ngưỡng {window_min:.1f} phút."

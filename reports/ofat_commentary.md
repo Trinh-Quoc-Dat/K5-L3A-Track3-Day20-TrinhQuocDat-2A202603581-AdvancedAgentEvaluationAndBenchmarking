@@ -1,0 +1,1 @@
+Lượt 0 đạt pass^1 43.00%, lượt 3 đạt 90.00%; chênh lệch tổng cộng +47.00% điểm phần trăm. Đóng góp từng tầng: Δ_Harness +24.00% (+51.1% chênh lệch), Δ_Simulator +7.00% (+14.9% chênh lệch), Δ_Model +16.00% (+34.0% chênh lệch). Harness có mức đóng góp tuyệt đối lớn nhất nên sửa Harness là priority #1. Sai lệch tái lập so với mốc của giảng viên: +0 lượt PASS (+0.00% điểm phần trăm).

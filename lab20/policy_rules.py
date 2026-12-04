@@ -28,4 +28,34 @@ def check_action(db: dict, name: str, arguments: dict) -> list[str]:
     Each rule id appears at most once.
     """
     # TODO(Block 1.1 – policy rules): encode rules R0-R4 of policy.md
-    raise NotImplementedError("TODO(Block 1.1 – policy rules)")
+    from benchmarks.tau2_bench_lite import WRITE_TOOLS
+    if name not in WRITE_TOOLS:
+        return []
+    order = db.get("orders", {}).get(arguments.get("order_id"))
+    if order is None:
+        return ["R0"]
+    if name == "cancel_pending_order":
+        return ["R1"] if order["status"] != "pending" or arguments.get("reason") not in ALLOWED_CANCEL_REASONS else []
+    if name == "modify_pending_order_address":
+        return ["R2"] if order["status"] != "pending" else []
+    if name == "return_delivered_order_items":
+        history = order.get("payment_history", [])
+        original = history[0].get("payment_method_id") if history else None
+        pm = arguments.get("payment_method_id")
+        user_methods = db["users"][order["user_id"]]["payment_methods"]
+        allowed = (original is not None and pm == original) or (isinstance(pm, str) and
+                  pm.startswith("gift_card_") and pm in user_methods)
+        return ["R3"] if order["status"] != "delivered" or not allowed else []
+    if name == "exchange_delivered_order_items":
+        old, new = arguments.get("item_ids"), arguments.get("new_item_ids")
+        bad = order["status"] != "delivered" or not isinstance(old, list) or not isinstance(new, list) or not old or len(old) != len(new)
+        by_id = {i["item_id"]: i for i in order["items"]}
+        if not bad:
+            for old_id, new_id in zip(old, new):
+                item = by_id.get(old_id)
+                variant = db["products"].get(item["product_id"], {}).get("variants", {}).get(new_id) if item else None
+                if not variant or not variant.get("available") or old_id == new_id:
+                    bad = True
+                    break
+        return ["R4"] if bad else []
+    return []

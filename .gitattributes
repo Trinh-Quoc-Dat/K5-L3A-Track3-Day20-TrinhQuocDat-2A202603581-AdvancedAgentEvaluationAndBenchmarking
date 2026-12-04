@@ -1,0 +1,4 @@
+# Pinned content hashes use exact LF bytes on every platform.
+agent_harness/** text eol=lf
+benchmarks/tau2_bench_lite/** text eol=lf
+slices/** text eol=lf

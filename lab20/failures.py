@@ -36,13 +36,31 @@ def classify_failure(rec: dict, task: dict, rules: dict, fresh_db: dict | None =
     calls = tool_calls_with_results(rec)
     good_writes = audit.successful_write_calls(rec)
     # TODO(Block 3.8 – failure rules: infra & simulator): rules 5a and 4
-    raise NotImplementedError("TODO(Block 3.8 – failure rules: infra & simulator)")
+    if rec["status"] == "error" or rec.get("termination_reason") in ("infra_error", "max_turns"):
+        return FAILURE_BUCKETS[4], f"Trạng thái={rec['status']}, lý do kết thúc={rec.get('termination_reason')}"
+    drift = audit.sim_drift_evidence(rec, task, fresh_db, rules)
+    if drift or audit.has_uncertainty(rec, rules):
+        return FAILURE_BUCKETS[3], drift or "User bày tỏ sự không chắc chắn"
     # TODO(Block 3.9 – failure rule: tool error): rule 2 (unrecovered tool error)
-    raise NotImplementedError("TODO(Block 3.9 – failure rule: tool error)")
+    for index, (tc, result) in enumerate(calls):
+        if tc["name"] in WRITE_TOOLS and result.startswith("Error:") and not any(
+                later["name"] == tc["name"] and not response.startswith("Error")
+                for later, response in calls[index+1:]):
+            return FAILURE_BUCKETS[1], f"Lỗi {tc['name']} chưa được khắc phục: {result[:150]}"
     # TODO(Block 3.10 – failure rule: policy): rule 1 (replay, check before applying each write)
-    raise NotImplementedError("TODO(Block 3.10 – failure rule: policy)")
+    env = RetailEnv()
+    for tc in good_writes:
+        violations = check_action(env.db, tc["name"], tc["arguments"])
+        if violations:
+            return FAILURE_BUCKETS[0], f"{tc['name']} vi phạm {', '.join(violations)} trên đơn {tc['arguments'].get('order_id')}"
+        env.call(tc["name"], tc["arguments"])
     # TODO(Block 3.11 – failure rules: truncation & state): rule 5b, rule 3, else Other
-    raise NotImplementedError("TODO(Block 3.11 – failure rules: truncation & state)")
+    if not good_writes and any(m["role"] == "tool" and TRUNC in m.get("content", "") for m in rec["messages"]):
+        return FAILURE_BUCKETS[4], "Harness cắt ngắn kết quả tool; chưa có write thành công"
+    golden_orders = {a["arguments"].get("order_id") for a in task["golden_actions"]}
+    if len(good_writes) < len(task["golden_actions"]) or any(tc["arguments"].get("order_id") not in golden_orders for tc in good_writes):
+        return FAILURE_BUCKETS[2], f"Write thành công {len(good_writes)} so với golden {len(task['golden_actions'])}; sai đơn={any(tc['arguments'].get('order_id') not in golden_orders for tc in good_writes)}"
+    return OTHER_BUCKET, "Trạng thái cuối strict thất bại nhưng không khớp các quy tắc lỗi trước đó"
 
 
 def failure_breakdown(records: list[dict], tasks: dict, rules: dict) -> list[dict]:
@@ -63,4 +81,12 @@ def prioritise(rows: list[dict], leverage: dict[str, float]) -> list[dict]:
     bucket, count, share (= count / total failures, round 4), leverage, priority_score (= share * leverage,
     round 4), rank (1 = highest score; ties broken by higher count, then bucket name). Sorted by rank."""
     # TODO(Block 3.12 – prioritisation): Frequency x Fix-Leverage ranking
-    raise NotImplementedError("TODO(Block 3.12 – prioritisation)")
+    counts = Counter(r["bucket"] for r in rows)
+    n = len(rows)
+    out = [{"bucket": b, "count": counts[b], "share": round(counts[b]/n, 4) if n else 0.0,
+            "leverage": leverage[b], "priority_score": round((counts[b]/n)*leverage[b], 4) if n else 0.0}
+           for b in FAILURE_BUCKETS + [OTHER_BUCKET]]
+    out.sort(key=lambda r: (-r["priority_score"], -r["count"], r["bucket"]))
+    for i, r in enumerate(out, 1):
+        r["rank"] = i
+    return out
